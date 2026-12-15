@@ -1,9 +1,81 @@
-'use strict'
+'use strict';{
+    let current
+    let lastLookup
 
-HFS.onEvent('showPlay', async ({ meta, setCover }) => {
-	if (!meta.artwork.length && meta.artist)
-		setCover(await albumArt(meta.artist, meta))
-})
+    HFS.onEvent('showPlay', async ({ meta, setCover }) => {
+        current = meta
+        const artist = meta.artist?.trim()
+        const album = meta.album?.trim()
+        if (meta.artwork.length || !artist || !album) return
 
-// https://unpkg.com/album-art@4.0.0/index.js
-;((e,t)=>{"function"==typeof define&&define.amd?define(["cross-fetch"],t):"object"==typeof exports?module.exports=t(require("cross-fetch")):e.albumArt=t(e.fetch)})(this,(e=>async(t,r,n)=>{if("string"!=typeof t)throw new TypeError("Expected search query to be a string");"function"==typeof r&&(n=r,r=null),"function"!=typeof n&&(n=null);let o=t.replace("&","and");const s=Object.assign({album:null,size:null},r),i="small",a="medium";let c="artist";null!==s.album&&(c="album",o+=` ${s.album}`);const f=`https://api.spotify.com/v1/search${`?q=${encodeURIComponent(o)}&type=${c}&limit=1`}`,l="3f974573800a4ff5b325de9795b8e603:ff188d2860ff44baa57acc79c121a3b9";let u;if("undefined"!=typeof btoa)u=btoa(l);else{if(!Buffer)throw new Error("No suitable environment found");u=Buffer.from(l).toString("base64")}let p=null;const d=await e("https://accounts.spotify.com/api/token",{method:"post",body:"grant_type=client_credentials",headers:{"Content-Type":"application/x-www-form-urlencoded",Authorization:`Basic ${u}`}}).then((e=>e.json())).then((e=>e.access_token)).catch((e=>{p=e})),h=!p&&await e(f,{method:"get",headers:{"Content-Type":"application/x-www-form-urlencoded",Authorization:`Bearer ${d}`}}).then((e=>e.json())).then((e=>{if(void 0!==e.error)return Promise.reject(new Error(`JSON - ${e.error} ${e.message}`));if(!e[c+"s"]||0===e[c+"s"].items.length)return Promise.reject(new Error("No results found"));const t=e[c+"s"].items[0].images;let r=t[0],n=t[0];for(const e of t)parseInt(e.width)<parseInt(r.width)&&(r=e),parseInt(e.width)>parseInt(n.width)&&(n=e);return s.size===i?r.url:s.size===a&&t.length>1?t[1].url:n.url})).catch((e=>{p=e}));if(n)return n(p,h);if(p)throw p;return h}));
+        // consecutive tracks and resumes usually share the same cover
+        if (lastLookup?.artist !== artist || lastLookup.album !== album)
+            lastLookup = { artist, album, result: findCover(artist, album) }
+        const lookup = lastLookup
+        const url = await lookup.result
+        if (!url && lastLookup === lookup)
+            lastLookup = undefined
+        if (url && current === meta)
+            setCover(url)
+    })
+
+    async function findCover(artist, album) {
+        const url = await spotify().catch(() => undefined)
+        return url || musicBrainz().catch(() => undefined)
+
+        // both catalogs can suggest unrelated albums even for a very specific search
+        function matches(title, artists) {
+            return normalize(title) === normalize(album)
+                && artists.some(a => normalize(a.name) === normalize(artist))
+        }
+
+        function normalize(value) {
+            return value.normalize('NFC').toLowerCase().replace(/&/g, ' and ')
+                .replace(/[\s.,:;!?()"'’–—_-]+/g, ' ').trim() || value
+        }
+
+        async function spotify() {
+            // retain the Spotify client used by album-art@4.0.0
+            const client = '3f974573800a4ff5b325de9795b8e603:ff188d2860ff44baa57acc79c121a3b9'
+            const token = await fetch('https://accounts.spotify.com/api/token', {
+                method: 'POST',
+                headers: { Authorization: 'Basic ' + btoa(client) },
+                body: new URLSearchParams({ grant_type: 'client_credentials' })
+            })
+            if (!token.ok) return
+            const { access_token } = await token.json()
+            const params = new URLSearchParams({ q: artist + ' ' + album, type: 'album', limit: 10 })
+            const response = await fetch('https://api.spotify.com/v1/search?' + params, {
+                headers: { Authorization: 'Bearer ' + access_token }
+            })
+            if (!response.ok) return
+            const { albums } = await response.json()
+            return albums.items.find(a => a.images.length && matches(a.name, a.artists))?.images[0].url
+        }
+
+        async function musicBrainz() {
+            const query = 'artist:"' + escapePhrase(artist) + '" AND releasegroup:"' + escapePhrase(album) + '"'
+            const params = new URLSearchParams({ query, fmt: 'json', limit: 10 })
+            const url = 'https://musicbrainz.org/ws/2/release-group/?' + params
+            let response = await fetch(url)
+            // MusicBrainz sometimes reports temporary overload even on the first request
+            if (response.status === 503) {
+                await new Promise(resolve => setTimeout(resolve, 1500))
+                response = await fetch(url)
+            }
+            if (!response.ok) return
+            const data = await response.json()
+            const group = data['release-groups'].find(g => matches(g.title, g['artist-credit']))
+            if (!group) return
+            // a release group can exist without any archived artwork
+            const image = new Image()
+            image.src = 'https://coverartarchive.org/release-group/' + group.id + '/front-500'
+            await image.decode()
+            return image.src
+
+            function escapePhrase(value) {
+                return value.replace(/["\\]/g, '\\$&')
+            }
+        }
+    }
+}

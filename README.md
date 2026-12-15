@@ -1,6 +1,8 @@
 # Online-Album-Art
 
-HFS plugin to fetch from the internet missing album arts.
+Find missing album cover art when playing MP3 files in HFS.
 
-When you use "show" feature on an MP3 file, and this file is tagged with artist and album,
-the plugin will see if a cover image is already loaded. If not, it will try to fetch one from the internet.
+If HFS has no local cover, the browser searches Spotify using the artist and album.
+If Spotify is unavailable or has no matching cover, it searches MusicBrainz and loads
+the front cover from Cover Art Archive. Only results matching both artist and album
+are used. No configuration is needed.

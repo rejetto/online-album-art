@@ -1,5 +1,5 @@
-exports.version = 1
+exports.version = 2
 exports.apiRequired = 8.9
 exports.repo = "rejetto/online-album-art"
-exports.description = "Fetch from the internet missing album arts when playing mp3 files (those tagged with artist and album)"
+exports.description = "Find missing album cover art online when playing MP3 files tagged with artist and album"
 exports.frontend_js = "main.js"
